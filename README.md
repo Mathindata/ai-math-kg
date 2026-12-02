@@ -8,6 +8,8 @@ A knowledge graph of OpenAI's public release of AI-generated mathematics ([opena
 
 The aim is an understandable picture of a complex structure, not a model that beats others. Every score can be traced to a rule in words, and every modelling choice is varied to show how much it moves the results.
 
+**Explore it online: [mathindata.github.io/ai-math-kg](https://mathindata.github.io/ai-math-kg/).** Search the manuscripts by topic, open one, and follow what it uses inside its proofs and what uses it. Each page also shows its Lean status, its review priority (rule R1 below), similar manuscripts and the human works it relies on.
+
 ## The graph
 
 | Element | Count | Notes |
@@ -142,6 +144,14 @@ python fuzzy_figures.py out results
 python draw_graphs.py out results          # pictures of the graph    (needs Graphviz)
 ```
 
+To rebuild the online explorer's data after a new run (needs `results/rel_similar_to.csv` from `similarity.py` and `results/fuzzy/scores.csv` from `fuzzy_rules.py`):
+
+```bash
+python site_export.py out results docs/data.json
+```
+
+`docs/` is a static site (GitHub Pages, no server); d3 and KaTeX are bundled in `docs/vendor/` under their own licenses.
+
 `draw_graphs.py` needs the Graphviz programs: `winget install graphviz` on Windows, `brew install graphviz` on macOS, `apt install graphviz` on Linux.
 
 To explore the graph in Neo4j (Desktop, Community or Aura):
@@ -164,6 +174,7 @@ Then paste the blocks from `queries.cypher` and `queries_analysis.cypher` into N
 | `reviewer_test.py` | Reviewer suggestion test and the second-level trade-off |
 | `trust_owa.py` | Trust propagation and the review list |
 | `draw_graphs.py` | Pictures of the graph (Graphviz), as SVG and PNG |
+| `site_export.py`, `docs/` | Data export and the online explorer (static page for GitHub Pages) |
 | `queries.cypher`, `queries_analysis.cypher` | Starter questions for Neo4j |
 | `results/` | Figures and result tables from the run above |
 

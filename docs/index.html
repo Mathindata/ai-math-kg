@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Math Explorer: a knowledge graph of OpenAI's math release</title>
+<meta name="description" content="Search and traverse the 761 AI-generated mathematics manuscripts in OpenAI's public release: which results they use, which results use them, Lean status, and a fuzzy risk score for review.">
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<script defer src="vendor/katex/katex.min.js"></script>
+<script defer src="vendor/katex/contrib/auto-render.min.js"></script>
+<script src="vendor/d3.min.js"></script>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --ink: #1b2430; --muted: #5b6675; --line: #e2e6ec;
+    --accent: #1f5fa8; --accent-soft: #e8f0fa; --good: #1d7a4c; --warn: #b5530f; --bad: #b3261e;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+         color: var(--ink); background: var(--bg); }
+  a { color: var(--accent); }
+  header { padding: 18px 24px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 21px; }
+  header p { margin: 4px 0 0; color: var(--muted); max-width: 980px; }
+  .stats { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .stats b { color: var(--ink); font-size: 15px; }
+
+  main { display: grid; grid-template-columns: minmax(330px, 420px) 1fr; height: calc(100vh - 118px); }
+  #left { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
+  #controls { padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
+  #q { width: 100%; padding: 10px 12px; font-size: 15px; border: 1px solid #c9d1db; border-radius: 8px; }
+  #q:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+  .row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; align-items: center; }
+  select { padding: 6px 8px; border: 1px solid #c9d1db; border-radius: 6px; background: #fff; font-size: 13px; max-width: 100%; }
+  label.chk { font-size: 13px; color: var(--muted); display: flex; gap: 5px; align-items: center; cursor: pointer; }
+  #count { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  #list { overflow-y: auto; flex: 1; }
+  .item { padding: 10px 16px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .item:hover { background: #f3f6fa; }
+  .item.sel { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+  .item .t { font-weight: 600; font-size: 14px; }
+  .meta { font-size: 12px; color: var(--muted); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 3px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+  .badge { font-size: 11px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line); background: #fff; white-space: nowrap; }
+  .badge.lean { color: var(--good); border-color: #b9dcc8; background: #eef8f2; }
+  .badge.risk-h { color: var(--bad); border-color: #efc3bf; background: #fdf1f0; }
+  .badge.risk-m { color: var(--warn); border-color: #f1d2b8; background: #fdf5ee; }
+  .badge.wd { color: #fff; background: var(--bad); border-color: var(--bad); }
+  .badge.old { color: var(--muted); }
+
+  #right { overflow-y: auto; padding: 22px 28px 40px; min-height: 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; margin-bottom: 14px; }
+  .card h2 { margin: 0 0 6px; font-size: 20px; line-height: 1.3; }
+  .card h3 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .links a { margin-right: 14px; font-size: 14px; }
+  .abstract { font-size: 14.5px; }
+  .fam { font-size: 13.5px; color: var(--muted); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  ul.rel { list-style: none; margin: 0; padding: 0; }
+  ul.rel li { padding: 6px 0; border-bottom: 1px dashed var(--line); font-size: 13.5px; display: flex; gap: 8px; align-items: baseline; }
+  ul.rel li:last-child { border-bottom: 0; }
+  ul.rel .n { color: var(--muted); font-size: 12px; white-space: nowrap; margin-left: auto; }
+  .lnk { cursor: pointer; color: var(--accent); }
+  .lnk:hover { text-decoration: underline; }
+  .empty { color: var(--muted); font-size: 13px; }
+  .riskbar { height: 8px; background: #edf0f4; border-radius: 99px; overflow: hidden; margin: 6px 0 8px; max-width: 320px; }
+  .riskbar span { display: block; height: 100%; }
+  .note { font-size: 12.5px; color: var(--muted); }
+  #graph { width: 100%; display: block; }
+  #graph text { font-size: 11px; fill: var(--ink); pointer-events: none; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend span { display: inline-flex; gap: 5px; align-items: center; }
+  table.top { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  table.top td { padding: 6px 4px; border-bottom: 1px dashed var(--line); vertical-align: top; }
+  table.top td.num { text-align: right; color: var(--muted); white-space: nowrap; }
+  footer { font-size: 12px; color: var(--muted); margin-top: 20px; }
+  @media (max-width: 860px) {
+    main { grid-template-columns: 1fr; height: auto; }
+    #left { border-right: 0; max-height: 60vh; }
+    #right { padding: 16px; }
+    .grid2 { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>AI Math Explorer</h1>
+  <p>Search OpenAI's public release of AI-generated mathematics, see which results each manuscript <em>uses inside its proofs</em>, which results use it, whether it has a Lean proof, and how much unchecked work it rests on.</p>
+  <div class="stats" id="stats"></div>
+</header>
+<main>
+  <section id="left" aria-label="Search">
+    <div id="controls">
+      <input id="q" type="search" placeholder="Search titles, abstracts, families… e.g. Penrose, spin glass, Hodge" autocomplete="off" aria-label="Search">
+      <div class="row">
+        <select id="disc" aria-label="Discipline"></select>
+        <select id="sort" aria-label="Sort">
+          <option value="rel">Best match</option>
+          <option value="used">Used directly by the most AI results</option>
+          <option value="risk">Highest review priority</option>
+          <option value="new">Newest</option>
+          <option value="old">Oldest</option>
+        </select>
+      </div>
+      <div class="row">
+        <label class="chk"><input type="checkbox" id="lean"> Lean-checked only</label>
+        <label class="chk"><input type="checkbox" id="all"> Include older editions and withdrawn</label>
+        <label class="chk"><input type="checkbox" id="refs"> Also search cited works</label>
+      </div>
+      <div id="count"></div>
+    </div>
+    <div id="list" role="list"></div>
+  </section>
+  <section id="right" aria-live="polite"></section>
+</main>
+
+<script>
+const PDF = id => `https://github.com/openai/math/blob/main/preprints/${encodeURIComponent(id)}/article.pdf`;
+const DIR = id => `https://github.com/openai/math/tree/main/preprints/${encodeURIComponent(id)}`;
+const REPO = "https://github.com/Mathindata/ai-math-kg";
+const PALETTE = ["#1f77b4","#e6862b","#2a9d5c","#c44e9a","#5fa8d3","#c8501e","#b8a800","#7a5195","#00897b",
+                 "#8c564b","#d62f6f","#4e79a7","#9c755f","#59a14f","#ef8a62","#6b6ecf","#76716b"];
+let D, M = [], byId = new Map(), usedBy = new Map(), discColor = {}, current = null;
+
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fixMath = s => String(s ?? "").replace(/\$`(.*?)`\$/g, (_, x) => `$${x}$`);
+const disc = m => (D.families[m.f] || [, "Unclassified"])[1];
+const famTitle = m => (D.families[m.f] || ["(no family)"])[0];
+
+function typeset(el) {
+  if (window.renderMathInElement) {
+    try { renderMathInElement(el, { delimiters: [{left: "$$", right: "$$", display: true}, {left: "$", right: "$", display: false},
+                                                 {left: "\\(", right: "\\)", display: false}], throwOnError: false }); } catch (e) {}
+  }
+}
+
+function riskBadge(m) {
+  if (m.lean) return `<span class="badge lean" title="A Lean formalization exists">✓ Lean</span>`;
+  if (m.risk == null) return "";
+  if (m.risk >= 0.7) return `<span class="badge risk-h" title="Fuzzy rule R1 risk score">review priority ${m.risk.toFixed(2)}</span>`;
+  if (m.risk >= 0.3) return `<span class="badge risk-m" title="Fuzzy rule R1 risk score">review priority ${m.risk.toFixed(2)}</span>`;
+  return "";
+}
+function statusBadge(m) {
+  if (m.s === "withdrawn") return `<span class="badge wd">withdrawn ${esc(m.wd)}</span>`;
+  if (m.s === "superseded") return `<span class="badge old">older edition</span>`;
+  return "";
+}
+
+fetch("data.json").then(r => r.json()).then(init);
+
+function init(data) {
+  D = data; M = D.manuscripts;
+  M.forEach(m => {
+    byId.set(m.id, m);
+    m.t = fixMath(m.t);
+    m._hay = [m.t, famTitle(m), m.ab].join(" \n ").toLowerCase();
+  });
+  M.forEach(m => m.u.forEach(([dst, kind, n]) => {
+    if (!usedBy.has(dst)) usedBy.set(dst, []);
+    usedBy.get(dst).push([m.id, kind, n]);
+  }));
+  M.forEach(m => {
+    m._usedBy = (usedBy.get(m.id) || []).filter(([s, k]) => k === "uses" && byId.get(s)?.s === "current").length;
+    m._refHay = null;
+  });
+  const discs = [...new Set(M.map(disc))].sort((a, b) => (a === "Unclassified") - (b === "Unclassified") || a.localeCompare(b));
+  discs.forEach((d, i) => discColor[d] = PALETTE[i % PALETTE.length]);
+
+  const cur = M.filter(m => m.s === "current");
+  const nUses = M.reduce((a, m) => a + m.u.filter(u => u[1] === "uses").length, 0);
+  const nDisc = discs.filter(d => d !== "Unclassified").length;
+  document.getElementById("stats").innerHTML =
+    `<span><b>${cur.length}</b> current manuscripts</span><span><b>${Object.keys(D.families).length}</b> families</span>` +
+    `<span><b>${nDisc}</b> disciplines</span><span><b>${M.filter(m => m.lean).length}</b> manuscripts with a Lean proof</span>` +
+    `<span><b>${nUses}</b> "uses" links between AI results</span><span><b>${D.papers.length.toLocaleString()}</b> human works cited</span>` +
+    `<span><a href="${REPO}">Method and code</a></span>`;
+
+  const sel = document.getElementById("disc");
+  sel.innerHTML = `<option value="">All disciplines</option>` +
+    discs.map(d => `<option value="${esc(d)}">${esc(d)} (${cur.filter(m => disc(m) === d).length})</option>`).join("");
+
+  ["q", "disc", "sort", "lean", "all", "refs"].forEach(id =>
+    document.getElementById(id).addEventListener(id === "q" ? "input" : "change", render));
+  window.addEventListener("hashchange", () => show(decodeURIComponent(location.hash.slice(1))));
+  render();
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h && byId.has(h)) show(h); else overview();
+}
+
+function refHay(m) {
+  if (m._refHay == null) m._refHay = m.r.map(([i]) => D.papers[i][0] + " " + D.papers[i][4]).join(" \n ").toLowerCase();
+  return m._refHay;
+}
+
+function render() {
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  const terms = q.split(/\s+/).filter(Boolean);
+  const dsel = document.getElementById("disc").value;
+  const leanOnly = document.getElementById("lean").checked;
+  const all = document.getElementById("all").checked;
+  const useRefs = document.getElementById("refs").checked;
+  let sort = document.getElementById("sort").value;
+
+  let rows = [];
+  for (const m of M) {
+    if (!all && m.s !== "current") continue;
+    if (leanOnly && !m.lean) continue;
+    if (dsel && disc(m) !== dsel) continue;
+    let score = 0;
+    if (terms.length) {
+      const t = m.t.toLowerCase(), f = famTitle(m).toLowerCase();
+      let ok = true;
+      for (const w of terms) {
+        let s = 0;
+        if (t.includes(w)) s += 6;
+        if (f.includes(w)) s += 3;
+        if (m._hay.includes(w)) s += 1;
+        if (!s && useRefs && refHay(m).includes(w)) s += 0.5;
+        if (!s) { ok = false; break; }
+        score += s;
+      }
+      if (!ok) continue;
+    }
+    rows.push([m, score]);
+  }
+  if (sort === "rel" && !terms.length) sort = "used";
+  const cmp = {
+    rel: (a, b) => b[1] - a[1] || b[0]._usedBy - a[0]._usedBy,
+    used: (a, b) => b[0]._usedBy - a[0]._usedBy || a[0].t.localeCompare(b[0].t),
+    risk: (a, b) => (b[0].crit ?? -1) - (a[0].crit ?? -1) || (b[0].risk ?? -1) - (a[0].risk ?? -1) || b[0]._usedBy - a[0]._usedBy,
+    new: (a, b) => b[0].d.localeCompare(a[0].d),
+    old: (a, b) => a[0].d.localeCompare(b[0].d),
+  }[sort];
+  rows.sort(cmp);
+  document.getElementById("count").textContent = `${rows.length} manuscript${rows.length === 1 ? "" : "s"}`;
+  const list = document.getElementById("list");
+  list.innerHTML = rows.slice(0, 400).map(([m]) => `
+    <div class="item${current === m.id ? " sel" : ""}" role="listitem" data-id="${esc(m.id)}">
+      <div class="t">${esc(m.t)}</div>
+      <div class="meta"><span class="dot" style="background:${discColor[disc(m)]}"></span>${esc(disc(m))}
+        <span>${esc(m.d)}</span>${m._usedBy ? `<span>used directly by ${m._usedBy}</span>` : ""}${riskBadge(m)}${statusBadge(m)}</div>
+    </div>`).join("") + (rows.length > 400 ? `<div class="item empty">Showing the first 400. Narrow the search to see more.</div>` : "");
+  list.querySelectorAll(".item[data-id]").forEach(el => el.onclick = () => { location.hash = encodeURIComponent(el.dataset.id); });
+  typeset(list);
+}
+
+function lnk(id, extra = "") {
+  const m = byId.get(id);
+  if (!m) return `<span>${esc(id)}</span>`;
+  return `<span class="dot" style="background:${discColor[disc(m)]}"></span><span class="lnk" data-go="${esc(id)}">${esc(m.t)}</span>${extra}`;
+}
+function wire(el) {
+  el.querySelectorAll("[data-go]").forEach(a => a.onclick = () => { location.hash = encodeURIComponent(a.dataset.go); });
+}
+
+function overview() {
+  current = null;
+  const cur = M.filter(m => m.s === "current");
+  const top = [...cur].sort((a, b) => b._usedBy - a._usedBy).slice(0, 10);
+  const crit = [...cur].filter(m => (m.crit ?? 0) > 0).sort((a, b) => b.crit - a.crit || b._usedBy - a._usedBy).slice(0, 8);
+  const pc = D.papers.map((p, i) => [p, i]).sort((a, b) => b[0][2] - a[0][2]).slice(0, 8);
+  const R = document.getElementById("right");
+  R.innerHTML = `
+    <div class="card"><h3>How to use this</h3>
+      <p style="margin:0">Search for a topic, a named conjecture or a method on the left, then open a manuscript.
+      For each one you see the AI results it <b>uses inside its proofs</b> (not just mentions), the results that <b>use it</b>,
+      similar manuscripts, the human works it relies on, and whether it has a <b>Lean proof</b>.
+      Tick <i>Also search cited works</i> to find manuscripts that rely on a given book or author, e.g. "Hatcher" or "Hoeffding".</p></div>
+    <div class="grid2">
+      <div class="card"><h3>AI results used directly by the most other AI results</h3>
+        <ul class="rel">${top.map(m => `<li>${lnk(m.id)}<span class="n">${m._usedBy}</span></li>`).join("")}</ul></div>
+      <div class="card"><h3>Unchecked results many others rest on</h3>
+        <ul class="rel">${crit.length ? crit.map(m => `<li>${lnk(m.id)}<span class="n">critical ${m.crit.toFixed(2)}</span></li>`).join("") : `<li class="empty">None</li>`}</ul>
+        <p class="note">Fuzzy rule R2: many results rest on it, and it has no Lean proof and is itself risky. A filter for review, not a claim of error.</p></div>
+    </div>
+    <div class="card"><h3>Human works the AI manuscripts cite most</h3>
+      <table class="top">${pc.map(([p]) => `<tr><td>${p[3] ? `<a href="${esc(p[3])}" target="_blank" rel="noopener">${esc(p[0])}</a>` : esc(p[0])}
+        <div class="note">${esc(p[4])}${p[1] ? " · " + esc(p[1]) : ""}</div></td><td class="num">${p[2]} manuscripts</td></tr>`).join("")}</table></div>
+    ${footer()}`;
+  wire(R); typeset(R);
+  render();
+}
+
+function footer() {
+  return `<footer>Data: <a href="${D.source}">openai/math</a> (Apache 2.0), parsed by <a href="${REPO}">ai-math-kg</a> (MIT).
+    "Uses" means one manuscript cites another inside a proof; citations only in the introduction count as "mentions".
+    Review priority is fuzzy rule R1 from the project: high when a result has no Lean proof and is long or rests mostly on risky results.
+    It points to where a reviewer should look first. It does not say a result is wrong.</footer>`;
+}
+
+function show(id) {
+  const m = byId.get(id);
+  if (!m) { overview(); return; }
+  current = id;
+  document.querySelectorAll(".item").forEach(el => el.classList.toggle("sel", el.dataset.id === id));
+  const uses = m.u.filter(u => u[1] === "uses").sort((a, b) => b[2] - a[2]);
+  const mentions = m.u.filter(u => u[1] === "mentions");
+  const users = (usedBy.get(id) || []).filter(u => u[1] === "uses" && byId.get(u[0])?.s === "current").sort((a, b) => b[2] - a[2]);
+  const fam = D.families[m.f];
+  const famMembers = M.filter(x => x.f === m.f && x.id !== id && x.s === "current");
+  const riskColor = m.risk >= 0.7 ? "var(--bad)" : m.risk >= 0.3 ? "var(--warn)" : "var(--good)";
+
+  const R = document.getElementById("right");
+  R.innerHTML = `
+    <div class="card">
+      <div class="meta" style="margin:0 0 6px"><span class="dot" style="background:${discColor[disc(m)]}"></span>${esc(disc(m))}
+        <span>${esc(m.d)}</span><span>${m.nt} theorem-like statements</span>${riskBadge(m)}${statusBadge(m)}</div>
+      <h2>${esc(m.t)}</h2>
+      ${m.nw ? `<p class="note">A newer edition exists: ${lnk(m.nw)}</p>` : ""}
+      <div class="links"><a href="${PDF(id)}" target="_blank" rel="noopener">Read the PDF</a><a href="${DIR(id)}" target="_blank" rel="noopener">Source folder</a>
+        <span class="lnk" data-home="1">← Overview</span></div>
+    </div>
+    <div class="card"><h3>Abstract</h3><div class="abstract">${esc(m.ab) || `<span class="empty">No abstract found.</span>`}</div></div>
+    ${fam ? `<div class="card"><h3>Family ${esc(m.f)}: ${esc(fam[0])}</h3><div class="fam">${esc(fam[2])}</div>
+      ${famMembers.length ? `<ul class="rel" style="margin-top:8px">${famMembers.map(x => `<li>${lnk(x.id)}</li>`).join("")}</ul>` : ""}</div>` : ""}
+    <div class="card"><h3>Neighbourhood: what it uses and what uses it</h3>
+      <svg id="graph" role="img" aria-label="Dependency neighbourhood"></svg>
+      <div class="legend"><span>Arrows point from a result to the result it uses inside a proof. Thicker = cited more often.</span>
+        <span><svg width="14" height="14"><circle cx="7" cy="7" r="5.5" fill="#fff" stroke="#1d7a4c" stroke-width="2.5"/></svg> Lean proof</span>
+        <span>Click a node to open it.</span></div></div>
+    <div class="grid2">
+      <div class="card"><h3>Uses (inside proofs)</h3>${uses.length ? `<ul class="rel">${uses.map(([d, , n]) => `<li>${lnk(d)}<span class="n">${n}× in text</span></li>`).join("")}</ul>` : `<p class="empty">Uses no other AI result.</p>`}
+        ${mentions.length ? `<h3 style="margin-top:12px">Only mentions</h3><ul class="rel">${mentions.map(([d]) => `<li>${lnk(d)}</li>`).join("")}</ul>` : ""}</div>
+      <div class="card"><h3>Used by</h3>${users.length ? `<ul class="rel">${users.map(([s, , n]) => `<li>${lnk(s)}<span class="n">${n}×</span></li>`).join("")}</ul>` : `<p class="empty">No other AI result uses it.</p>`}</div>
+    </div>
+    ${m.risk != null || m.lean ? `<div class="card"><h3>Review priority (fuzzy rule R1)</h3>
+      ${m.lean ? `<p style="margin:0">Has a Lean proof, so rule R1 does not flag it. (A Lean proof may still assume results it relies on.)</p>` :
+      `<div class="riskbar"><span style="width:${(m.risk * 100).toFixed(0)}%;background:${riskColor}"></span></div>
+       <p style="margin:0"><b>${m.risk.toFixed(2)}</b>${m.crit > 0 ? ` · critical foundation ${m.crit.toFixed(2)}` : ""}</p>
+       <p class="note">Why: ${esc(m.why)}</p>`}
+      <p class="note">R1: a result is risky if it has no Lean proof, and either it is long, or most of the results it relies on heavily are risky. A filter for review, not a judgement of correctness.</p></div>` : ""}
+    <div class="grid2">
+      <div class="card"><h3>Similar manuscripts (OWA concept similarity)</h3>
+        ${m.sim.length ? `<ul class="rel">${m.sim.map(([b, s, same]) => `<li>${lnk(b)}<span class="n">${s.toFixed(2)}${same ? " · same family" : ""}</span></li>`).join("")}</ul>` : `<p class="empty">Not computed for this edition.</p>`}
+        <p class="note">Based on shared cited works, their authors and arXiv areas.</p></div>
+      <div class="card"><h3>Human works it relies on most</h3>
+        ${m.r.length ? `<ul class="rel">${m.r.slice(0, 12).map(([i, n]) => { const p = D.papers[i];
+          return `<li><span>${p[3] ? `<a href="${esc(p[3])}" target="_blank" rel="noopener">${esc(p[0])}</a>` : esc(p[0])}
+            <span class="note">${esc(p[4])}${p[1] ? " · " + esc(p[1]) : ""}</span></span><span class="n">${n}×</span></li>`; }).join("")}</ul>
+          ${m.nr > 12 ? `<p class="note">${m.nr} cited works in total.</p>` : ""}` : `<p class="empty">No parsed references.</p>`}</div>
+    </div>
+    ${footer()}`;
+  R.querySelector("[data-home]").onclick = () => { history.pushState("", "", location.pathname); overview(); };
+  wire(R); typeset(R);
+  R.scrollTop = 0;
+  drawGraph(m);
+}
+
+function drawGraph(m) {
+  const svg = d3.select("#graph"); svg.selectAll("*").remove();
+  const cur = id => byId.get(id) && byId.get(id).s === "current";
+  const left = (usedBy.get(m.id) || []).filter(u => u[1] === "uses" && cur(u[0])).sort((a, b) => b[2] - a[2]);
+  const right = m.u.filter(u => u[1] === "uses").sort((a, b) => b[2] - a[2]);
+  const W = svg.node().clientWidth || 700, ROW = 26;
+  const rows = Math.max(left.length, right.length, 1), H = Math.max(140, rows * ROW + 50);
+  svg.attr("viewBox", `0 0 ${W} ${H}`).style("height", H + "px");
+  if (!left.length && !right.length) {
+    svg.append("text").attr("x", W / 2).attr("y", H / 2).attr("text-anchor", "middle").style("fill", "#5b6675")
+       .text("No 'uses' links: this result rests only on human work, and no AI result uses it.");
+    return;
+  }
+  svg.append("defs").append("marker").attr("id", "arr").attr("viewBox", "0 -5 10 10").attr("refX", 9).attr("refY", 0)
+     .attr("markerWidth", 6).attr("markerHeight", 6).attr("orient", "auto").append("path").attr("d", "M0,-4L10,0L0,4").attr("fill", "#9aa6b5");
+  const xl = W * 0.34, xc = W * 0.5, xr = W * 0.66, yc = H / 2;
+  const col = (arr, x, side) => arr.map(([id, , n], i) => ({ id, n, side, m: byId.get(id), x,
+                                         y: yc + (i - (arr.length - 1) / 2) * ROW }));
+  const L = col(left, xl, "left"), R = col(right, xr, "right");
+  const self = { id: m.id, m, x: xc, y: yc, side: "self" };
+  const r = d => d.side === "self" ? 11 : 6;
+  const lk = d3.linkHorizontal().x(d => d[0]).y(d => d[1]);
+  const edges = [...L.map(d => ({ s: [d.x + r(d), d.y], t: [xc - r(self) - 3, yc], n: d.n })),
+                 ...R.map(d => ({ s: [xc + r(self), yc], t: [d.x - r(d) - 3, d.y], n: d.n }))];
+  svg.append("g").selectAll("path").data(edges).join("path").attr("d", e => lk({ source: e.s, target: e.t }))
+     .attr("fill", "none").attr("stroke", "#b7c0cc").attr("stroke-width", e => 0.8 + Math.min(3, Math.log1p(e.n)))
+     .attr("marker-end", "url(#arr)");
+  const g = svg.append("g").selectAll("g").data([...L, ...R, self]).join("g").style("cursor", d => d.side === "self" ? "default" : "pointer")
+     .attr("transform", d => `translate(${d.x},${d.y})`)
+     .on("click", (e, d) => { if (d.side !== "self") location.hash = encodeURIComponent(d.id); });
+  g.append("circle").attr("r", r).attr("fill", d => discColor[disc(d.m)])
+     .attr("stroke", d => d.m.lean ? "#1d7a4c" : "#fff").attr("stroke-width", d => d.m.lean ? 3 : 1.5);
+  g.append("title").text(d => `${d.m.t.replace(/\$/g, "")}\n${disc(d.m)}${d.m.lean ? " · Lean proof" : ""}`);
+  const maxChars = Math.max(18, Math.floor((W * 0.31) / 6.4));
+  const short = t => { t = t.replace(/\$/g, ""); return t.length > maxChars ? t.slice(0, maxChars - 1) + "…" : t; };
+  g.filter(d => d.side !== "self").append("text").attr("x", d => d.side === "left" ? -10 : 10).attr("dy", 4)
+     .attr("text-anchor", d => d.side === "left" ? "end" : "start").text(d => short(d.m.t));
+  svg.append("text").attr("x", xl).attr("y", 16).attr("text-anchor", "end").style("fill", "#5b6675").style("font-size", "11px")
+     .text(L.length ? `Used by (${L.length})` : "");
+  svg.append("text").attr("x", xr).attr("y", 16).style("fill", "#5b6675").style("font-size", "11px")
+     .text(R.length ? `Uses (${R.length})` : "");
+}
+</script>
+</body>
+</html>
