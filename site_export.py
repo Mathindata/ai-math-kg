@@ -11,10 +11,12 @@ GitHub Pages with no server.
 """
 import csv
 import json
+import math
 import sys
 from collections import defaultdict
 from pathlib import Path
 
+TOP_HUMAN_WORKS = 12     # most-cited human works shown as hubs in the front-page graph
 SIM_PER_MANUSCRIPT = 8   # similar manuscripts kept per manuscript
 REFS_PER_MANUSCRIPT = 40  # cited human works kept per manuscript (most cited in the text first)
 
@@ -22,6 +24,54 @@ REFS_PER_MANUSCRIPT = 40  # cited human works kept per manuscript (most cited in
 def read(path: Path) -> list[dict]:
     with open(path, encoding="utf-8", newline="") as fh:
         return list(csv.DictReader(fh))
+
+
+def kg_layout(out: list[dict], papers_rows: list, top: list[int]) -> dict:
+    """Fixed 2-D positions for the front-page knowledge graph.
+
+    Nodes: current manuscripts that use, or are used by, another current
+    manuscript inside a proof, plus the TOP_HUMAN_WORKS most-cited human works,
+    each joined to the shown manuscripts that cite it. Each connected cluster
+    is laid out on its own (spring layout, fixed seed) and the clusters are
+    then packed in rows, largest first, so small clusters do not drift away.
+    """
+    import networkx as nx
+    import numpy as np
+
+    cur = {m["id"] for m in out if m["s"] == "current"}
+    G = nx.Graph()
+    for m in out:
+        if m["id"] in cur:
+            for dst, kind, _ in m["u"]:
+                if kind == "uses" and dst in cur:
+                    G.add_edge(m["id"], dst, w=1.0)
+    shown = set(G.nodes)
+    for i in top:
+        for m in out:
+            if m["id"] in shown and any(r[0] == i for r in m["r"]):
+                G.add_edge(f"p{i}", m["id"], w=0.3)
+
+    pos, boxes = {}, []
+    for comp in sorted(nx.connected_components(G), key=lambda c: (-len(c), sorted(c)[0])):
+        n = len(comp)
+        if n == 2:
+            a, b = sorted(comp)
+            p = {a: np.array([0.0, 0.0]), b: np.array([1.0, 0.0])}
+        else:
+            p = nx.spring_layout(G.subgraph(comp), k=1.6 / math.sqrt(n), iterations=800, seed=3, weight="w")
+        keys = sorted(p)
+        X = np.array([p[k] for k in keys]); X -= X.min(0)
+        span = max(X.max(0).max(), 1e-9)
+        X *= (90 if n > 50 else 60) * math.sqrt(n) / span
+        boxes.append((keys, X, X.max(0) + np.array([170.0, 40.0])))  # leave room for labels
+    width, x, y, row_h = 2400.0, 0.0, 0.0, 0.0
+    for keys, X, (bw, bh) in boxes:
+        if x + bw > width and x > 0:
+            x, y, row_h = 0.0, y + row_h, 0.0
+        for k, v in zip(keys, X):
+            pos[k] = [round(float(v[0] + x), 1), round(float(v[1] + y), 1)]
+        x, row_h = x + bw, max(row_h, bh)
+    return pos
 
 
 def main(graph: str, results: str, dst: str) -> None:
@@ -94,11 +144,16 @@ def main(graph: str, results: str, dst: str) -> None:
             "nr": len(cites.get(mid, [])),
         })
 
+    # most-cited human works by number of citing manuscripts (any edition)
+    ranked = sorted(papers, key=lambda pid: -int(papers[pid]["n_manuscripts"] or 0))[:TOP_HUMAN_WORKS]
+    top = [pidx(pid) for pid in ranked]
+
     data = {
         "source": "https://github.com/openai/math",
         "families": {fid: [f["title"], f["discipline"], f["description"]] for fid, f in fams.items()},
         "manuscripts": out,
         "papers": paper_rows,
+        "kg": {"top": top, "pos": kg_layout(out, paper_rows, top)},
     }
     Path(dst).parent.mkdir(parents=True, exist_ok=True)
     with open(dst, "w", encoding="utf-8") as fh:

@@ -74,6 +74,20 @@
   table.top { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   table.top td { padding: 6px 4px; border-bottom: 1px dashed var(--line); vertical-align: top; }
   table.top td.num { text-align: right; color: var(--muted); white-space: nowrap; }
+  #kgwrap { position: relative; }
+  #kg { width: 100%; height: 640px; display: block; background: #fbfcfd; border: 1px solid var(--line); border-radius: 8px; cursor: grab; touch-action: none; }
+  #kg:active { cursor: grabbing; }
+  #kg text { font-size: 11px; fill: #1b2430; pointer-events: none; paint-order: stroke; stroke: #fbfcfd; stroke-width: 3px; stroke-linejoin: round; }
+  #kg text.hw { font-weight: 700; font-size: 12px; }
+  .kgbtns { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 4px; }
+  .kgbtns button { width: 30px; height: 30px; border: 1px solid #c9d1db; background: #fff; border-radius: 6px; font-size: 16px; cursor: pointer; color: var(--ink); }
+  .kgbtns button:hover { background: #f0f4f8; }
+  .kglegend { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .kglegend .lg { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; padding: 1px 4px; border-radius: 4px; }
+  .kglegend .lg.off { opacity: .35; }
+  .kglegend .lg:hover { background: #f0f4f8; }
+  #kgtip { position: absolute; pointer-events: none; background: #1b2430; color: #fff; font-size: 12.5px; padding: 6px 9px; border-radius: 6px; max-width: 360px; display: none; line-height: 1.35; }
+  @media (max-width: 860px) { #kg { height: 460px; } }
   footer { font-size: 12px; color: var(--muted); margin-top: 20px; }
   @media (max-width: 860px) {
     main { grid-template-columns: 1fr; height: auto; }
@@ -263,6 +277,15 @@ function overview() {
   const pc = D.papers.map((p, i) => [p, i]).sort((a, b) => b[0][2] - a[0][2]).slice(0, 8);
   const R = document.getElementById("right");
   R.innerHTML = `
+    <div class="card"><h3>Knowledge graph: AI results and the human works they rest on</h3>
+      <p class="note" style="margin:0 0 8px">Each dot is an AI manuscript that uses, or is used by, another one inside a proof (${M.filter(m => D.kg.pos[m.id]).length} of them).
+      Black squares are the ${D.kg.top.length} human works the release cites most. <b>Scroll or pinch to zoom, drag to move:</b> more names appear as you zoom in.
+      Hover a node to see its neighbours. Click an AI manuscript to open it, or a black square to open the human work.</p>
+      <div id="kgwrap"><svg id="kg" role="img" aria-label="Knowledge graph of the manuscripts"></svg>
+        <div class="kgbtns"><button id="kgin" title="Zoom in" aria-label="Zoom in">+</button><button id="kgout" title="Zoom out" aria-label="Zoom out">−</button><button id="kgfit" title="Show all" aria-label="Show all">⤢</button></div>
+        <div id="kgtip"></div></div>
+      <div class="kglegend" id="kglegend"></div>
+    </div>
     <div class="card"><h3>How to use this</h3>
       <p style="margin:0">Search for a topic, a named conjecture or a method on the left, then open a manuscript.
       For each one you see the AI results it <b>uses inside its proofs</b> (not just mentions), the results that <b>use it</b>,
@@ -281,6 +304,150 @@ function overview() {
     ${footer()}`;
   wire(R); typeset(R);
   render();
+  drawKG();
+}
+
+
+function drawKG() {
+  const svgEl = document.getElementById("kg"); if (!svgEl) return;
+  const svg = d3.select(svgEl); svg.selectAll("*").remove();
+  const tip = document.getElementById("kgtip");
+  const pos = D.kg.pos, top = new Set(D.kg.top);
+  const nodes = Object.keys(pos).map(k => {
+    const hw = k.startsWith("p"), i = hw ? +k.slice(1) : null, m = hw ? null : byId.get(k);
+    const title = hw ? D.papers[i][0] : m.t.replace(/\$/g, "");
+    return { k, hw, i, m, x0: pos[k][0], y0: pos[k][1], title, nb: new Set(),
+             group: hw ? "Human works" : disc(m), deg: 0 };
+  });
+  const byK = new Map(nodes.map(n => [n.k, n]));
+  const edges = [];
+  nodes.forEach(n => {
+    if (n.hw) return;
+    n.m.u.forEach(([d, kind]) => { if (kind === "uses" && byK.has(d)) edges.push({ s: n, t: byK.get(d), hw: false }); });
+    n.m.r.forEach(([i]) => { if (top.has(i) && byK.has("p" + i)) edges.push({ s: byK.get("p" + i), t: n, hw: true }); });
+  });
+  edges.forEach(e => { e.s.nb.add(e.t); e.t.nb.add(e.s); e.s.deg++; e.t.deg++; });
+  const rad = n => n.hw ? 5 + Math.sqrt(D.papers[n.i][2]) * 0.9 : 3 + Math.min(6, Math.sqrt(n.deg) * 1.3);
+  // label priority: human works, then the most connected manuscripts
+  const prio = n => (n.hw ? 1e6 : 0) + n.deg * 10 + (n.m ? n.m._usedBy : 0);
+  const order = [...nodes].sort((a, b) => prio(b) - prio(a));
+  const short = t => t.length > 46 ? t.slice(0, 44) + "…" : t;
+  nodes.forEach(n => { n.label = short(n.title); n.lw = n.label.length * (n.hw ? 6.9 : 6.1) + 4; });
+
+  const hidden = new Set();   // legend groups switched off
+  const gE = svg.append("g"), gN = svg.append("g"), gL = svg.append("g");
+  const lines = gE.selectAll("line").data(edges).join("line")
+    .attr("stroke", e => e.hw ? "#c4ccd6" : "#8d99a8").attr("stroke-width", e => e.hw ? 0.7 : 1.1)
+    .attr("stroke-dasharray", e => e.hw ? "3,3" : null);
+  const marks = gN.selectAll("g").data(nodes).join("g").style("cursor", "pointer");
+  marks.filter(n => n.hw).append("rect").attr("x", n => -rad(n)).attr("y", n => -rad(n))
+    .attr("width", n => 2 * rad(n)).attr("height", n => 2 * rad(n)).attr("rx", 2).attr("fill", "#1b2430");
+  marks.filter(n => !n.hw).append("circle").attr("r", rad).attr("fill", n => discColor[disc(n.m)])
+    .attr("stroke", n => n.m.lean ? "#1d7a4c" : "#fff").attr("stroke-width", n => n.m.lean ? 2.5 : 1);
+  const labels = gL.selectAll("text").data(nodes).join("text").attr("class", n => n.hw ? "hw" : null).text(n => n.label);
+
+  let T = d3.zoomIdentity, focus = null;
+  const W = () => svgEl.clientWidth, H = () => svgEl.clientHeight;
+  const sx = n => T.applyX(n.x0), sy = n => T.applyY(n.y0);
+
+  function placeLabels() {
+    // greedy: highest priority first; a label is drawn only if its box overlaps no drawn label or node
+    const w = W(), h = H(), cell = 40, grid = new Map(), lgrid = new Map();
+    const key = (cx, cy) => cx + "," + cy;
+    const hitIn = (G, b) => {
+      for (let cx = Math.floor(b[0] / cell); cx <= Math.floor(b[2] / cell); cx++)
+        for (let cy = Math.floor(b[1] / cell); cy <= Math.floor(b[3] / cell); cy++)
+          for (const o of G.get(key(cx, cy)) || [])
+            if (b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]) return true;
+      return false;
+    };
+    const addTo = (G, b) => {
+      for (let cx = Math.floor(b[0] / cell); cx <= Math.floor(b[2] / cell); cx++)
+        for (let cy = Math.floor(b[1] / cell); cy <= Math.floor(b[3] / cell); cy++) {
+          const k = key(cx, cy); if (!G.has(k)) G.set(k, []); G.get(k).push(b);
+        }
+    };
+    const add = b => { addTo(grid, b); addTo(lgrid, b); };
+    // human-work names may sit over dots, but never over another name; manuscript names avoid both
+    const hit = (b, n) => n.hw ? hitIn(lgrid, b) : hitIn(grid, b);
+    const visible = n => !hidden.has(n.group) && (!focus || n === focus || focus.nb.has(n));
+    nodes.forEach(n => { n.show = false; const x = sx(n), y = sy(n), r = rad(n) * Math.min(1.6, Math.sqrt(T.k));
+      if (visible(n)) addTo(grid, [x - r, y - r, x + r, y + r]); });
+    const list = focus ? [focus, ...[...focus.nb].sort((a, b) => prio(b) - prio(a))] : order;
+    for (const n of list) {
+      if (!visible(n)) continue;
+      const x = sx(n), y = sy(n); if (x < -50 || x > w + 50 || y < -20 || y > h + 20) continue;
+      const r = rad(n) * Math.min(1.6, Math.sqrt(T.k)), lh = n.hw ? 15 : 13;
+      // try right of the node, then left
+      const right = [x + r + 3, y - lh / 2, x + r + 3 + n.lw, y + lh / 2], left = [x - r - 3 - n.lw, y - lh / 2, x - r - 3, y + lh / 2];
+      for (const [b, side] of [[right, "r"], [left, "l"]]) {
+        if (b[0] < 0 || b[2] > w) continue;
+        if (!hit(b, n) || (focus && n === focus)) { add(b); n.show = side; break; }
+      }
+    }
+    labels.attr("display", n => n.show ? null : "none")
+      .attr("x", n => n.show === "l" ? sx(n) - rad(n) * Math.min(1.6, Math.sqrt(T.k)) - 4 : sx(n) + rad(n) * Math.min(1.6, Math.sqrt(T.k)) + 4)
+      .attr("y", n => sy(n) + 4).attr("text-anchor", n => n.show === "l" ? "end" : "start");
+  }
+
+  function redraw() {
+    const s = Math.min(1.6, Math.sqrt(T.k));
+    marks.attr("transform", n => `translate(${sx(n)},${sy(n)}) scale(${s})`);
+    lines.attr("x1", e => sx(e.s)).attr("y1", e => sy(e.s)).attr("x2", e => sx(e.t)).attr("y2", e => sy(e.t));
+    const on = n => !hidden.has(n.group) && (!focus || n === focus || focus.nb.has(n));
+    marks.attr("opacity", n => on(n) ? 1 : 0.12);
+    lines.attr("opacity", e => (on(e.s) && on(e.t) && (!focus || e.s === focus || e.t === focus)) ? (focus ? 1 : 0.7) : 0.06);
+    placeLabels();
+  }
+  let raf = 0; const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; redraw(); }); };
+
+  const xs = nodes.map(n => n.x0), ys = nodes.map(n => n.y0);
+  const ext = [[Math.min(...xs) - 20, Math.min(...ys) - 20], [Math.max(...xs) + 180, Math.max(...ys) + 20]];
+  const zoom = d3.zoom().scaleExtent([0.2, 12]).on("zoom", e => { T = e.transform; schedule(); });
+  svg.call(zoom).on("dblclick.zoom", null);
+  const fit = (dur = 0) => {
+    const k = Math.min(W() / (ext[1][0] - ext[0][0]), H() / (ext[1][1] - ext[0][1]));
+    const t = d3.zoomIdentity.translate((W() - k * (ext[0][0] + ext[1][0])) / 2, (H() - k * (ext[0][1] + ext[1][1])) / 2).scale(k);
+    (dur ? svg.transition().duration(dur) : svg).call(zoom.transform, t);
+  };
+  // start zoomed on the big cluster, where the hubs are
+  const big = nodes.filter(n => n.x0 < 1000 && n.y0 < 700);
+  const bx = [Math.min(...big.map(n => n.x0)), Math.max(...big.map(n => n.x0)) + 160], by = [Math.min(...big.map(n => n.y0)), Math.max(...big.map(n => n.y0))];
+  const k0 = Math.min(W() / (bx[1] - bx[0] + 40), H() / (by[1] - by[0] + 40));
+  svg.call(zoom.transform, d3.zoomIdentity.translate((W() - k0 * (bx[0] + bx[1])) / 2, (H() - k0 * (by[0] + by[1])) / 2).scale(k0));
+  document.getElementById("kgin").onclick = () => svg.transition().duration(250).call(zoom.scaleBy, 1.6);
+  document.getElementById("kgout").onclick = () => svg.transition().duration(250).call(zoom.scaleBy, 1 / 1.6);
+  document.getElementById("kgfit").onclick = () => fit(400);
+
+  marks.on("mouseenter", (e, n) => {
+    focus = n; schedule();
+    const extra = n.hw ? `<br>${esc(D.papers[n.i][4] || "")}${D.papers[n.i][1] ? " · " + esc(D.papers[n.i][1]) : ""}<br>cited by ${D.papers[n.i][2]} AI manuscripts (${n.nb.size} shown here)`
+                       : `<br>${esc(disc(n.m))}${n.m.lean ? " · Lean proof" : ""}<br>uses ${[...n.nb].filter(x => !x.hw && n.m.u.some(u => u[0] === x.k)).length}, used directly by ${n.m._usedBy}`;
+    tip.innerHTML = `<b>${esc(n.title)}</b>${extra}`; tip.style.display = "block";
+  }).on("mousemove", e => {
+    const r = svgEl.getBoundingClientRect();
+    let x = e.clientX - r.left + 14, y = e.clientY - r.top + 14;
+    if (x > r.width - 370) x -= 390;
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+  }).on("mouseleave", () => { focus = null; tip.style.display = "none"; schedule(); })
+    .on("click", (e, n) => {
+      if (n.hw) {
+        const p = D.papers[n.i];
+        window.open(p[3] || `https://scholar.google.com/scholar?q=${encodeURIComponent(p[0])}`, "_blank", "noopener");
+      } else location.hash = encodeURIComponent(n.k);
+    });
+
+  // legend: click a discipline to hide or show it
+  const groups = ["Human works", ...[...new Set(nodes.filter(n => !n.hw).map(n => n.group))].sort()];
+  const lg = document.getElementById("kglegend");
+  lg.innerHTML = groups.map(g => `<span class="lg" data-g="${esc(g)}">${g === "Human works"
+      ? `<svg width="11" height="11"><rect width="11" height="11" rx="2" fill="#1b2430"/></svg>`
+      : `<span class="dot" style="background:${discColor[g]}"></span>`}${esc(g)} (${nodes.filter(n => n.group === g).length})</span>`).join("") +
+    `<span>· click a name to hide or show it · dashed line = cites · solid line = uses inside a proof</span>`;
+  lg.querySelectorAll(".lg").forEach(el => el.onclick = () => {
+    const g = el.dataset.g; hidden.has(g) ? hidden.delete(g) : hidden.add(g); el.classList.toggle("off"); schedule();
+  });
+  window.addEventListener("resize", schedule);
 }
 
 function footer() {

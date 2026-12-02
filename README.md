@@ -8,7 +8,7 @@ A knowledge graph of OpenAI's public release of AI-generated mathematics ([opena
 
 The aim is an understandable picture of a complex structure, not a model that beats others. Every score can be traced to a rule in words, and every modelling choice is varied to show how much it moves the results.
 
-**Explore it online: [mathindata.github.io/ai-math-kg](https://mathindata.github.io/ai-math-kg/).** Search the manuscripts by topic, open one, and follow what it uses inside its proofs and what uses it. Each page also shows its Lean status, its review priority (rule R1 below), similar manuscripts and the human works it relies on.
+**Explore it online: [mathindata.github.io/ai-math-kg](https://mathindata.github.io/ai-math-kg/).** The front page is a zoomable knowledge graph of the AI results that use each other and the 12 human works the release cites most; click any node to open it. Search the manuscripts by topic, open one, and follow what it uses inside its proofs and what uses it. Each page also shows its Lean status, its review priority (rule R1 below), similar manuscripts and the human works it relies on.
 
 ## The graph
 
